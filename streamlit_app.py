@@ -37,9 +37,9 @@ class State:
             cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
 
 
-if "emotion" not in st.session_state:
-    st.session_state.emotion = State()
-state = st.session_state.emotion
+if "face_state" not in st.session_state:
+    st.session_state.face_state = State()
+state = st.session_state.face_state
 
 
 def process(frame: av.VideoFrame) -> av.VideoFrame:
