@@ -1,0 +1,7 @@
+venv/
+data/
+__pycache__/
+.idea/
+*.zip
+models/history.csv
+.streamlit/secrets.toml

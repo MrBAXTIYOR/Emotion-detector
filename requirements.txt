@@ -1,0 +1,6 @@
+streamlit
+streamlit-webrtc>=0.78
+tensorflow
+opencv-python-headless<5
+av
+numpy

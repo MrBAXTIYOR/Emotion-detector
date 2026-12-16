@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yuz ifodasini aniqlash</title>
+<style>
+  :root { --bg:#e9eef0; --ink:#14252c; --line:#c3d0d5; --hit:#0b7a75; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#10191d; --ink:#e3edf0; --line:#2b3d45; --hit:#4fd1c5; color-scheme:dark; }
+  }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--ink); font:16px/1.5 "Segoe UI", sans-serif; }
+  main { max-width:960px; margin:auto; display:grid; gap:24px; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); }
+  canvas { width:100%; border-radius:6px; background:#000; }
+  h1 { margin:0; font-size:3rem; color:var(--hit); }
+  .row { display:grid; grid-template-columns:90px 1fr 44px; gap:8px; align-items:center; margin:8px 0; }
+  .bar { height:10px; background:var(--line); }
+  .bar i { display:block; height:100%; width:0; background:var(--hit); }
+</style>
+</head>
+<body>
+<main>
+  <canvas id="view" width="640" height="480"></canvas>
+  <section>
+    <h1 id="top">…</h1>
+    <p id="status">Kameraga ruxsat bering.</p>
+    <div id="bars"></div>
+  </section>
+</main>
+<script>
+const names = {angry:"Jahl", disgusted:"Jirkanish", fearful:"Qo‘rquv", happy:"Xursand",
+  neutral:"Neytral", sad:"Xafa", surprised:"Hayrat"};
+const $ = id => document.getElementById(id);
+const view = $("view"), ctx = view.getContext("2d");
+const video = document.createElement("video");
+const history = [], rows = {};
+
+function show(probs) {
+  history.push(probs);
+  if (history.length > 6) history.shift();
+  let best = null, bestValue = 0;
+  for (const key in probs) {
+    const v = history.reduce((s, p) => s + p[key], 0) / history.length;
+    if (!rows[key]) {
+      const row = document.createElement("div");
+      row.className = "row";
+      row.innerHTML = `<span>${names[key] || key}</span><div class="bar"><i></i></div><span></span>`;
+      $("bars").append(row);
+      rows[key] = row;
+    }
+    rows[key].querySelector("i").style.width = v * 100 + "%";
+    rows[key].lastChild.textContent = Math.round(v * 100) + "%";
+    if (v > bestValue) { best = key; bestValue = v; }
+  }
+  $("top").textContent = names[best] || best;
+}
+
+async function loop() {
+  ctx.drawImage(video, 0, 0, view.width, view.height);
+  const blob = await new Promise(r => view.toBlob(r, "image/jpeg", 0.8));
+  try {
+    const res = await fetch("/predict", {method:"POST", body:blob});
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+    ctx.drawImage(video, 0, 0, view.width, view.height);
+    if (data.face) {
+      ctx.strokeStyle = "#4fd1c5";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(...data.face);
+      show(data.probs);
+      $("status").textContent = "Aniqlanmoqda.";
+    } else {
+      history.length = 0;
+      $("top").textContent = "…";
+      $("status").textContent = "Yuz topilmadi. Kameraga to‘g‘ri qarang.";
+    }
+  } catch (e) {
+    $("status").textContent = "Server javob bermadi. Terminalni tekshiring.";
+  }
+  setTimeout(loop, 80);
+}
+
+navigator.mediaDevices.getUserMedia({video:{width:640, height:480}})
+  .then(async stream => {
+    video.srcObject = stream;
+    await video.play();
+    view.width = video.videoWidth;
+    view.height = video.videoHeight;
+    loop();
+  })
+  .catch(() => $("status").textContent = "Kamera ochilmadi. Brauzer ruxsatini tekshiring.");
+</script>
+</body>
+</html>
