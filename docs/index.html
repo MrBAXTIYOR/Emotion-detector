@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yuz ifodasini aniqlash</title>
+<style>
+  :root { --bg:#e9eef0; --ink:#14252c; --line:#c3d0d5; --hit:#0b7a75; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#10191d; --ink:#e3edf0; --line:#2b3d45; --hit:#4fd1c5; color-scheme:dark; }
+  }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--ink); font:16px/1.5 "Segoe UI", sans-serif; }
+  main { max-width:960px; margin:auto; display:grid; gap:24px; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); }
+  canvas { width:100%; border-radius:6px; background:#000; transform:scaleX(-1); }
+  h1 { margin:0; font-size:2.8rem; color:var(--hit); }
+  .row { display:grid; grid-template-columns:90px 1fr 44px; gap:8px; align-items:center; margin:8px 0; }
+  .bar { height:10px; background:var(--line); }
+  .bar i { display:block; height:100%; width:0; background:var(--hit); }
+</style>
+</head>
+<body>
+<main>
+  <canvas id="view" width="640" height="480"></canvas>
+  <section>
+    <h1 id="top">…</h1>
+    <p id="status">Model yuklanmoqda…</p>
+    <div id="bars"></div>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script type="module">
+import {FaceDetector, FilesetResolver} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const names = {angry:"😠 Jahl", disgusted:"🤢 Jirkanish", fearful:"😨 Qo‘rquv", happy:"😄 Xursand",
+  neutral:"😐 Neytral", sad:"😢 Xafa", surprised:"😲 Hayrat"};
+const $ = id => document.getElementById(id);
+const view = $("view"), ctx = view.getContext("2d");
+const small = Object.assign(document.createElement("canvas"), {width:48, height:48});
+const sctx = small.getContext("2d", {willReadFrequently:true});
+const video = Object.assign(document.createElement("video"), {muted:true, playsInline:true});
+const history = [], rows = [];
+
+async function loadModel() {
+  const meta = await (await fetch("model.json")).json();
+  const data = new Float32Array(await (await fetch("weights.bin")).arrayBuffer());
+  // train.py dagi arxitektura bilan bir xil
+  const m = tf.sequential();
+  [64, 128, 256].forEach((filters, b) => {
+    for (let i = 0; i < 2; i++) {
+      const cfg = {filters, kernelSize:3, padding:"same", useBias:false};
+      if (b === 0 && i === 0) cfg.inputShape = [48, 48, 1];
+      m.add(tf.layers.conv2d(cfg));
+      m.add(tf.layers.batchNormalization());
+      m.add(tf.layers.reLU());
+    }
+    m.add(tf.layers.maxPooling2d({poolSize:2}));
+  });
+  m.add(tf.layers.globalAveragePooling2d({}));
+  m.add(tf.layers.dense({units:128, activation:"relu"}));
+  m.add(tf.layers.dense({units:meta.labels.length, activation:"softmax"}));
+
+  let offset = 0;
+  m.layers.filter(l => l.getWeights().length).forEach((layer, n) => {
+    const tensors = meta.layers[n].map(shape => {
+      const size = shape.reduce((a, c) => a * c, 1);
+      const t = tf.tensor(data.subarray(offset, offset + size), shape);
+      offset += size;
+      return t;
+    });
+    layer.setWeights(tensors);
+    tensors.forEach(t => t.dispose());
+  });
+
+  const out = tf.tidy(() => m.predict(tf.fill([1, 48, 48, 1], 0.5)).dataSync());
+  if (meta.check.some((v, i) => Math.abs(v - out[i]) > 0.01))
+    throw new Error("model Python’dagi natijaga mos kelmadi");
+  return {model:m, labels:meta.labels};
+}
+
+function show(probs, labels) {
+  history.push(probs);
+  if (history.length > 6) history.shift();
+  const avg = labels.map((_, i) => history.reduce((s, p) => s + p[i], 0) / history.length);
+  avg.forEach((v, i) => {
+    if (!rows[i]) {
+      const row = document.createElement("div");
+      row.className = "row";
+      row.innerHTML = `<span>${names[labels[i]] || labels[i]}</span><div class="bar"><i></i></div><span></span>`;
+      $("bars").append(row);
+      rows[i] = row;
+    }
+    rows[i].querySelector("i").style.width = v * 100 + "%";
+    rows[i].lastChild.textContent = Math.round(v * 100) + "%";
+  });
+  const best = avg.indexOf(Math.max(...avg));
+  $("top").textContent = names[labels[best]] || labels[best];
+}
+
+async function start() {
+  const stream = await navigator.mediaDevices.getUserMedia({video:{width:640, height:480}});
+  video.srcObject = stream;
+  await video.play();
+  view.width = video.videoWidth;
+  view.height = video.videoHeight;
+
+  const {model, labels} = await loadModel();
+  const files = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  const detector = await FaceDetector.createFromOptions(files, {
+    baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite"},
+    runningMode:"VIDEO"
+  });
+
+  function frame() {
+    ctx.drawImage(video, 0, 0, view.width, view.height);
+    const faces = detector.detectForVideo(video, performance.now()).detections;
+    if (faces.length) {
+      const b = faces.map(f => f.boundingBox)
+        .sort((p, q) => q.width * q.height - p.width * p.height)[0];
+      const side = Math.max(b.width, b.height);
+      const x = b.originX + b.width / 2 - side / 2;
+      const y = b.originY + b.height / 2 - side / 2;
+      sctx.clearRect(0, 0, 48, 48);
+      sctx.drawImage(video, x, y, side, side, 0, 0, 48, 48);
+      const px = sctx.getImageData(0, 0, 48, 48).data;
+      const gray = new Float32Array(48 * 48);
+      for (let i = 0; i < gray.length; i++)
+        gray[i] = (0.299 * px[i*4] + 0.587 * px[i*4+1] + 0.114 * px[i*4+2]) / 255;
+      const probs = tf.tidy(() => model.predict(tf.tensor4d(gray, [1, 48, 48, 1])).dataSync());
+      ctx.strokeStyle = "#4fd1c5";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x, y, side, side);
+      show(probs, labels);
+      $("status").textContent = "Aniqlanmoqda. Video qurilmangizdan chiqmaydi.";
+    } else {
+      history.length = 0;
+      $("top").textContent = "…";
+      $("status").textContent = "Yuz topilmadi. Kameraga to‘g‘ri qarang.";
+    }
+    requestAnimationFrame(frame);
+  }
+  frame();
+}
+
+start().catch(e => $("status").textContent = "Xato: " + e.name + " - " + e.message);
+</script>
+</body>
+</html>
