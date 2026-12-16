@@ -67,6 +67,7 @@ left, right = st.columns([3, 2], gap="large")
 with left:
     ctx = webrtc_streamer(
         key="emotion",
+        desired_playing_state=True,
         video_frame_callback=process,
         media_stream_constraints={"video": True, "audio": False},
         async_processing=True,
@@ -76,7 +77,7 @@ with left:
 @st.fragment(run_every=0.4)
 def results():
     if not ctx.state.playing:
-        st.info("Boshlash uchun START tugmasini bosing va kameraga ruxsat bering.")
+        st.info("Kamera ulanmoqda. Brauzer so‘rasa, ruxsat bering.")
         return
     with state.lock:
         history = list(state.history)
